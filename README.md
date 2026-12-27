@@ -7,9 +7,9 @@
 Hold stock while a customer pays, so your Django shop never sells the same item twice.
 
 ```python
-hold = reserve(shoe, qty=2, minutes=15)   # the customer starts to pay
-hold.confirm()                            # they paid: the stock is sold
-hold.release()                            # or they cancelled: the stock goes back
+hold = reserve(product, qty=2, minutes=15)  # the customer starts to pay
+hold.confirm()                              # they paid: the stock is sold
+hold.release()                              # or they cancelled: the stock goes back
 ```
 
 ## Why you need it
@@ -60,25 +60,28 @@ python manage.py migrate
 
 ## Quick start
 
-`shoe` and `hat` are objects from your own product model. You don't need to change that
-model.
+Use any product from your own shop. You don't need to change your product model.
 
 ```python
+from shop.models import Product  # your own model
 from stockhold.services import OutOfStock, add_stock, available, reserve, reserve_cart
 
-add_stock(shoe, 10)
-add_stock(hat, 5)
-available(shoe)                              # 10
+product = Product.objects.get(id=1)
+other_product = Product.objects.get(id=2)
 
-hold = reserve(shoe, qty=2)                  # held for 15 minutes
-available(shoe)                              # 8
-hold.confirm()                               # sold
+add_stock(product, 10)
+add_stock(other_product, 5)
+available(product)                                       # 10
 
-hold = reserve_cart([(shoe, 1), (hat, 2)])   # a whole cart
-hold.release()                               # cancelled, everything goes back
+hold = reserve(product, qty=2)                           # held for 15 minutes
+available(product)                                       # 8
+hold.confirm()                                           # sold
+
+hold = reserve_cart([(product, 1), (other_product, 2)])  # a whole cart
+hold.release()                                           # cancelled, everything goes back
 
 try:
-    reserve(shoe, qty=100)
+    reserve(product, qty=100)
 except OutOfStock:
     print("Sorry, not enough stock")
 ```

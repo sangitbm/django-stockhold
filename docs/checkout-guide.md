@@ -20,7 +20,7 @@ Tell stockhold how many of each product you have:
 ```python
 from stockhold.services import add_stock
 
-add_stock(shoe, 10)
+add_stock(product, 10)
 ```
 
 A product with no stock added counts as out of stock.
@@ -150,8 +150,8 @@ if old_order and old_order.status == "waiting":
 ### An item is returned or damaged
 
 ```python
-add_stock(shoe, 1, reason="returned by customer")
-add_stock(shoe, -1, reason="damaged")
+add_stock(product, 1, reason="returned by customer")
+add_stock(product, -1, reason="damaged")
 ```
 
 ### You sell variants
@@ -160,6 +160,6 @@ Pass the object that you count. If every size has its own stock, use the variant
 the product:
 
 ```python
-add_stock(shoe_size_42, 10)
-reserve(shoe_size_42)
+add_stock(variant, 10)
+reserve(variant)
 ```

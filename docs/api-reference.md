@@ -11,7 +11,7 @@ Import everything on this page from `stockhold.services`, unless it says otherwi
 Holds one product and returns a [`Hold`](#hold).
 
 ```python
-hold = reserve(shoe, qty=2, minutes=30)
+hold = reserve(product, qty=2, minutes=30)
 ```
 
 Raises `OutOfStock` if there isn't enough stock, or if the product has no stock record.
@@ -22,7 +22,7 @@ Raises `ValueError` if `qty` is less than 1 or `minutes` is 0 or less.
 Holds several products and returns one `Hold`. Either every line is held, or none are.
 
 ```python
-hold = reserve_cart([(shoe, 2), (hat, 1)])
+hold = reserve_cart([(product, 2), (other_product, 1)])
 ```
 
 If the same product appears twice, the quantities are added together. Raises the same
