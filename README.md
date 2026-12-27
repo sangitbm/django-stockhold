@@ -1,108 +1,110 @@
 # django-stockhold
 
+[![PyPI](https://img.shields.io/pypi/v/django-stockhold)](https://pypi.org/project/django-stockhold/)
+[![Python versions](https://img.shields.io/badge/python-3.10%2B-blue)](https://pypi.org/project/django-stockhold/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/sangitbm/django-stockhold/blob/main/LICENSE)
+
 Hold stock while a customer pays, so your Django shop never sells the same item twice.
 
-- **No overselling:** the check and the change happen in one database command.
+```python
+hold = reserve(shoe, qty=2, minutes=15)   # the customer starts to pay
+hold.confirm()                            # they paid: the stock is sold
+hold.release()                            # or they cancelled: the stock goes back
+```
+
+## Why you need it
+
+Many shops start with this code:
+
+```python
+if product.stock >= qty:
+    product.stock -= qty
+    product.save()
+```
+
+When two customers buy the last item at the same moment, both pass the check and both
+pay. You then have to refund one of them. django-stockhold checks and changes the stock
+in one database command, so only one customer can get the last item.
+
+## Features
+
+- **No overselling**, even when many customers check out at once.
 - **Whole-cart holds:** every item is held, or none are.
 - **Automatic expiry:** abandoned checkouts give their stock back. No Celery needed.
-- **Safe to repeat:** confirming the same payment twice only sells once.
+- **Safe to repeat:** confirming the same hold twice only sells the stock once.
 - **Works with your models:** products, variants, tickets, anything.
 - **Full history:** see every stock change in the Django admin.
 
-Needs Python 3.10+ and Django 5.2+.
-
 ## Install
+
+Needs Python 3.10+ and Django 5.2+.
 
 ```bash
 pip install django-stockhold
 ```
 
+Add it to your settings:
+
 ```python
-# settings.py
 INSTALLED_APPS = [
     # ...
     "stockhold",
 ]
 ```
 
+Create its tables:
+
 ```bash
 python manage.py migrate
 ```
 
-## Use it
+## Quick start
+
+`shoe` and `hat` are objects from your own product model. You don't need to change that
+model.
 
 ```python
-from stockhold.services import add_stock, available, reserve, reserve_cart
+from stockhold.services import OutOfStock, add_stock, available, reserve, reserve_cart
 
 add_stock(shoe, 10)
-available(shoe)                                     # 10
+add_stock(hat, 5)
+available(shoe)                              # 10
 
-hold = reserve(shoe, qty=2, minutes=15)             # one product
-hold = reserve_cart([(shoe, 2), (hat, 1)])          # or a whole cart
+hold = reserve(shoe, qty=2)                  # held for 15 minutes
+available(shoe)                              # 8
+hold.confirm()                               # sold
 
-hold.confirm()                                      # the customer paid
-hold.release()                                      # or they cancelled
+hold = reserve_cart([(shoe, 1), (hat, 2)])   # a whole cart
+hold.release()                               # cancelled, everything goes back
+
+try:
+    reserve(shoe, qty=100)
+except OutOfStock:
+    print("Sorry, not enough stock")
 ```
 
-## In a checkout
+## Documentation
 
-Your `Order` model keeps the hold, so you can find it when the payment arrives:
+- [Checkout guide](https://github.com/sangitbm/django-stockhold/blob/main/docs/checkout-guide.md):
+  add it to a real checkout, step by step
+- [API reference](https://github.com/sangitbm/django-stockhold/blob/main/docs/api-reference.md):
+  every function, error, model and command
+- [How it works](https://github.com/sangitbm/django-stockhold/blob/main/docs/how-it-works.md):
+  the design, its limits and common problems
+- [Changelog](https://github.com/sangitbm/django-stockhold/blob/main/CHANGELOG.md)
 
-```python
-class Order(models.Model):
-    hold = models.ForeignKey("stockhold.Hold", null=True, on_delete=models.SET_NULL)
-```
+## Contributing
 
-```python
-from stockhold.services import HoldClosed, OutOfStock, reserve_cart
-
-
-def checkout(request):
-    cart = get_cart(request)  # your code: [(product, qty), ...]
-    try:
-        hold = reserve_cart(cart, minutes=15)
-    except OutOfStock as error:
-        messages.error(request, str(error))
-        return redirect("cart")
-    order = Order.objects.create(hold=hold)
-    return redirect(payment_url(order))  # your code
-
-
-def payment_succeeded(order):
-    # Call this only after checking with the payment gateway that it is real.
-    try:
-        order.hold.confirm()
-    except HoldClosed:
-        refund(order)  # your code: paid too late, and the stock was given back
-```
-
-## Expiry
-
-An expired hold is freed when the next customer needs that stock, so you don't have to
-run anything. To tidy up on a schedule as well, run:
+Bug reports and pull requests are welcome on
+[GitHub](https://github.com/sangitbm/django-stockhold/issues). To run the tests:
 
 ```bash
-python manage.py release_expired_holds
-```
-
-A payment that arrives late still works if nobody has taken the stock yet. Otherwise
-`confirm()` raises `HoldClosed`, and you should refund the customer.
-
-## Good to know
-
-- Always change stock with `add_stock()` or the admin's "Adjust by" box. Setting
-  `on_hand` or `reserved` yourself skips the safety check and the history.
-- `add_stock(product, -3, reason="damaged")` removes stock. It can't remove stock that
-  is reserved.
-- PostgreSQL is recommended for a live shop. SQLite is fine for development.
-
-## Development
-
-```bash
+git clone https://github.com/sangitbm/django-stockhold.git
+cd django-stockhold
 pip install -e ".[dev]"
 pytest
 ```
 
 ## License
 
-MIT
+[MIT](https://github.com/sangitbm/django-stockhold/blob/main/LICENSE)

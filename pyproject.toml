@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "django-stockhold"
-version = "0.1.0"
+version = "0.1.1"
 description = "Hold stock during checkout so a shop never oversells."
 authors = [{ name = "Sangit B M"}]
 readme = "README.md"
@@ -22,6 +22,8 @@ classifiers = [
 dependencies = ["django>=5.2"]
 
 [project.urls]
+Documentation = "https://github.com/sangitbm/django-stockhold/tree/main/docs"
+Changelog = "https://github.com/sangitbm/django-stockhold/blob/main/CHANGELOG.md"
 Repository = "https://github.com/sangitbm/django-stockhold"
 Issues = "https://github.com/sangitbm/django-stockhold/issues"
 
