@@ -21,6 +21,10 @@ classifiers = [
 ]
 dependencies = ["django>=5.2"]
 
+[project.urls]
+Repository = "https://github.com/sangitbm/django-stockhold"
+Issues = "https://github.com/sangitbm/django-stockhold/issues"
+
 [project.optional-dependencies]
 dev = ["pytest", "pytest-django", "build", "twine"]
 
