@@ -41,22 +41,15 @@ class StockAdminMixin:
                     request, "Stock not changed: you can't remove that many."
                 )
 
+    def get_queryset(self, request):
+        return services.with_stock(super().get_queryset(request))
+
     def get_list_display(self, request):
         return [*super().get_list_display(request), "in_stock"]
 
-    def get_changelist_instance(self, request):
-        changelist = super().get_changelist_instance(request)
-        products = changelist.result_list
-        free = services.available_many(products)
-        for product in products:
-            product._stockhold_free = free[product.pk]
-        return changelist
-
-    @admin.display(description="In stock")
+    @admin.display(description="In stock", ordering="stock_left")
     def in_stock(self, obj):
-        if hasattr(obj, "_stockhold_free"):
-            return obj._stockhold_free
-        return services.available(obj)
+        return obj.stock_left
 
 
 class ReadOnlyMixin:
@@ -120,6 +113,8 @@ class StockItemAdmin(admin.ModelAdmin):
 
 @admin.register(Hold)
 class HoldAdmin(ReadOnlyMixin, admin.ModelAdmin):
-    list_display = ["id", "status", "created_at", "expires_at"]
+    list_display = ["id", "status", "holder", "created_at", "expires_at"]
     list_filter = ["status"]
+    list_select_related = ["holder"]
+    search_fields = ["holder__key"]
     inlines = [HoldLineInline]

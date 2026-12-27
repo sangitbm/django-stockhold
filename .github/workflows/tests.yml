@@ -1,0 +1,108 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * 1" # every Monday, to catch new security problems
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Python ${{ matrix.python }}, Django ${{ matrix.django }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { python: "3.10", django: "5.2" }
+          - { python: "3.12", django: "5.2" }
+          - { python: "3.12", django: "6.0" }
+          - { python: "3.14", django: "6.1" }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install "django~=${{ matrix.django }}.0" -e ".[dev]"
+      - run: pytest
+
+  postgresql:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: tests-only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 20
+    env:
+      STOCKHOLD_TEST_DB: postgres
+      PGPASSWORD: tests-only
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -e ".[dev]" "psycopg[binary]"
+      - run: pytest
+
+  mysql:
+    name: ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["mysql:8.4", "mariadb:11.4"]
+    services:
+      db:
+        image: ${{ matrix.image }}
+        env:
+          MYSQL_ROOT_PASSWORD: tests-only
+          MARIADB_ROOT_PASSWORD: tests-only
+        ports: ["3306:3306"]
+    env:
+      STOCKHOLD_TEST_DB: mysql
+      MYSQL_PASSWORD: tests-only
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: sudo apt-get update && sudo apt-get install -y default-libmysqlclient-dev
+      - run: pip install -e ".[dev]" mysqlclient
+      - name: Wait for the database
+        run: |
+          python - <<'PY'
+          import time
+          import MySQLdb
+
+          for _ in range(60):
+              try:
+                  MySQLdb.connect(host="127.0.0.1", user="root", password="tests-only")
+                  break
+              except MySQLdb.OperationalError as error:
+                  print(error)
+                  time.sleep(2)
+          else:
+              raise SystemExit("The database did not start")
+          PY
+      - run: pytest
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install --upgrade pip && pip install . bandit pip-audit build twine
+      - run: bandit -r src
+      - run: pip-audit --skip-editable
+      - run: python -m build && twine check --strict dist/*

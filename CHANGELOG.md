@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0
+
+- Added `in_stock()` and `with_stock()`, to filter and sort products by stock.
+- Added a limit for each customer: `reserve(..., customer=request.user, max_held=4)`.
+- Added `release_held(customer)`, which frees what a customer hasn't paid for.
+- Added the `delete_old_holds` command, which keeps the tables small.
+- You can sort by the "In stock" column in the admin.
+- Now also tested on MySQL and MariaDB.
+- Run `python manage.py migrate` after you update.
+
 ## 0.2.0
 
 - Added `available_many()`, which checks a whole seat map or product list in 2 queries.

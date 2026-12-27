@@ -75,8 +75,8 @@ def seat_map(request, show_id):
 </form>
 ```
 
-An open page doesn't update by itself. Someone can take a seat while the customer is
-choosing, so the next step always makes the final decision.
+Someone can take a seat while the customer is choosing, so the next step always makes the
+final decision.
 
 ## 4. Hold the chosen seats
 
@@ -84,6 +84,7 @@ choosing, so the next step always makes the final decision.
 from stockhold import OutOfStock, reserve_cart
 
 
+@login_required
 @require_POST
 def hold_seats(request, show_id):
     chosen = set(request.POST.getlist("seat"))
@@ -101,7 +102,7 @@ def hold_seats(request, show_id):
         messages.error(request, str(error))
         return redirect("seat_map", show_id)
 
-    order = Order.objects.create(hold=hold)
+    order = Order.objects.create(customer=request.user, hold=hold)
     return redirect("pay", order.pk)
 ```
 
@@ -110,15 +111,51 @@ If one seat is taken, none of them are held. A family never ends up with half it
 For payment and cancelling, follow steps 3, 5 and 6 of the
 [checkout guide](checkout-guide.md#3-save-the-hold-on-your-order).
 
-## 5. Give the customer more time
+To stop one person from holding the whole hall, add a limit. See
+[one person holds everything](checkout-guide.md#one-person-holds-everything).
+
+```python
+hold = reserve_cart(seats, minutes=10, customer=request.user, max_held=6)
+```
+
+## 5. Update the seat map live
+
+Add a view that returns the free seats, and give it the URL name `free_seats`:
+
+```python
+from django.http import JsonResponse
+
+
+def free_seats(request, show_id):
+    free = available_many(ShowSeat.objects.filter(show_id=show_id))
+    return JsonResponse({"free": [pk for pk, number in free.items() if number > 0]})
+```
+
+Then add this to the end of the seat map page. It checks every 5 seconds:
+
+```html
+<script>
+  setInterval(async () => {
+    const response = await fetch("{% url 'free_seats' show_id %}");
+    const { free } = await response.json();
+    document.querySelectorAll("input[name=seat]").forEach((seat) => {
+      seat.disabled = !free.includes(Number(seat.value));
+      if (seat.disabled) seat.checked = false;
+    });
+  }, 5000);
+</script>
+```
+
+## 6. Give the customer more time
 
 ```python
 from stockhold import HoldClosed
 
 
+@login_required
 @require_POST
 def more_time(request, order_id):
-    order = get_object_or_404(Order, pk=order_id)  # also check that it is their order
+    order = get_object_or_404(Order, pk=order_id, customer=request.user)
     try:
         order.hold.extend(minutes=5)
     except HoldClosed:
@@ -127,10 +164,13 @@ def more_time(request, order_id):
     return redirect("pay", order.pk)
 ```
 
+Always look up the order with `customer=request.user`. Without it, anyone could change
+the number in the address and act on someone else's order.
+
 Limit how many times a customer can do this. Otherwise someone could keep a seat for
 hours without paying.
 
-## 6. Refund a ticket
+## 7. Refund a ticket
 
 After you refund the customer, put the seat back on sale:
 

@@ -18,3 +18,10 @@ class Ticket(models.Model):
 
 class LabelledProduct(Product):
     """Used to test an admin page that chooses its own fields."""
+
+
+class Order(models.Model):
+    # This test app has no migrations, so its tables are made before stockhold's.
+    hold = models.ForeignKey(
+        "stockhold.Hold", on_delete=models.PROTECT, db_constraint=False
+    )

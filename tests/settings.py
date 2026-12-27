@@ -45,6 +45,19 @@ if os.environ.get("STOCKHOLD_TEST_DB") == "postgres":
             "HOST": os.environ.get("PGHOST", "localhost"),
         }
     }
+elif os.environ.get("STOCKHOLD_TEST_DB") == "mysql":
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.mysql",
+            "NAME": "stockhold",
+            "USER": os.environ.get("MYSQL_USER", "root"),
+            "PASSWORD": os.environ.get("MYSQL_PASSWORD", ""),
+            "HOST": os.environ.get("MYSQL_HOST", "127.0.0.1"),
+            "PORT": os.environ.get("MYSQL_PORT", "3306"),
+            # Not the connection's default, to catch "Illegal mix of collations".
+            "TEST": {"CHARSET": "utf8mb4", "COLLATION": "utf8mb4_unicode_ci"},
+        }
+    }
 else:
     # A real file, because the many-buyers test uses several connections.
     path = Path(tempfile.gettempdir()) / "stockhold_test.sqlite3"

@@ -2,14 +2,18 @@
 
 __all__ = [
     "HoldClosed",
+    "LimitReached",
     "OutOfStock",
     "add_seats",
     "add_stock",
     "available",
     "available_many",
+    "in_stock",
     "release_expired",
+    "release_held",
     "reserve",
     "reserve_cart",
+    "with_stock",
 ]
 
 

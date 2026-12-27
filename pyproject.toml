@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "django-stockhold"
-version = "0.2.0"
+version = "0.3.0"
 description = "Hold stock during checkout so a shop never oversells."
 authors = [{ name = "Sangit B M"}]
 readme = "README.md"

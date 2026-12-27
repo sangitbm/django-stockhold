@@ -6,20 +6,25 @@ from django.core.management import call_command
 from django.db import connection
 from django.utils import timezone
 
-from stockhold.models import Hold, StockItem
+from stockhold.models import Hold, Holder, StockItem
 from stockhold.services import (
     HoldClosed,
+    LimitReached,
     OutOfStock,
     _finish,
     add_seats,
     add_stock,
     available,
     available_many,
+    delete_old_holds,
+    in_stock,
     release_expired,
+    release_held,
     reserve,
     reserve_cart,
+    with_stock,
 )
-from tests.testapp.models import Product, Ticket
+from tests.testapp.models import Order, Product, Ticket
 
 pytestmark = pytest.mark.django_db
 
@@ -417,3 +422,176 @@ def test_stock_on_your_own_product_admin(admin_client, model):
     assert b"Stock not changed" in page.content
     assert available(shirt) == 60
     assert b'field-in_stock">60<' in admin_client.get(url).content
+
+
+def test_limit_for_one_customer(django_user_model):
+    ram = django_user_model.objects.create_user("ram")
+    sita = django_user_model.objects.create_user("sita")
+    shoe, hat = make("Shoe", 10), make("Hat", 10)
+
+    first = reserve(shoe, 2, customer=ram, max_held=3)
+    with pytest.raises(LimitReached, match="up to 3"):
+        reserve(hat, 2, customer=ram, max_held=3)
+    assert numbers(hat) == (10, 0)
+    reserve(hat, 1, customer=ram, max_held=3)
+    reserve(hat, 3, customer=sita, max_held=3)
+
+    first.confirm()  # paid items don't count
+    expire(reserve(shoe, 2, customer=ram, max_held=3))  # nor do expired ones
+    reserve(shoe, 2, customer=ram, max_held=3)
+
+
+def test_release_held_frees_only_that_customer():
+    shoe = make(stock=10)
+    reserve(shoe, 1, customer="98000").confirm()
+    reserve(shoe, 2, customer="98000")
+    reserve(shoe, 3, customer="98000")
+    reserve(shoe, 1, customer="97000")
+    assert release_held("98000") == 2
+    assert release_held("98000") == 0
+    assert numbers(shoe) == (9, 1)
+
+
+def test_customer_mistakes_have_helpful_errors():
+    from django.contrib.auth.models import AnonymousUser
+
+    shoe = make()
+    for wrong in [AnonymousUser(), "", 5]:
+        with pytest.raises(TypeError, match="log in"):
+            reserve(shoe, customer=wrong)
+    with pytest.raises(ValueError, match="customer"):
+        reserve(shoe, max_held=2)
+    with pytest.raises(TypeError, match="with_stock"):
+        in_stock([shoe])
+    assert numbers(shoe) == (5, 0)
+
+
+def test_with_stock_can_filter_and_sort(django_assert_num_queries):
+    few, many, sold, expired = [make(n, s) for n, s in zip("abcd", [2, 9, 1, 4])]
+    make("e", 3)
+    never = Product.objects.create(name="f")
+    reserve(sold).confirm()
+    reserve(many, 1)
+    expire(reserve(expired, 3))
+    expire(reserve(expired, 1))
+
+    with django_assert_num_queries(1):
+        found = list(with_stock(Product).order_by("-stock_left", "name"))
+    assert [(p.name, p.stock_left) for p in found] == [
+        ("b", 8),
+        ("d", 4),
+        ("e", 3),
+        ("a", 2),
+        ("c", 0),
+        ("f", 0),
+    ]
+    assert {p.pk: p.stock_left for p in found} == available_many(found)
+    assert set(in_stock(Product)) == set(Product.objects.exclude(name__in="cf"))
+    assert in_stock(Product.objects.filter(name="a")).get() == few
+    assert never not in in_stock(Product.objects)
+
+
+def test_with_stock_works_with_uuid_keys():
+    seats = make_seats(3)
+    add_seats(seats)
+    reserve(seats[1])
+    assert {s.pk: s.stock_left for s in with_stock(Ticket)} == available_many(seats)
+    assert in_stock(Ticket).count() == 2
+
+
+def test_delete_old_holds(capsys):
+    shoe = make(stock=9)
+
+    def age(hold):
+        Hold.objects.filter(pk=hold.pk).update(
+            expires_at=timezone.now() - timedelta(days=100)
+        )
+
+    paid, cancelled, recent, ordered = [reserve(shoe) for _ in range(4)]
+    paid.confirm()
+    for hold in [cancelled, recent, ordered]:
+        hold.release()
+    Order.objects.create(hold=ordered)
+    for hold in [paid, cancelled, ordered]:
+        age(hold)
+
+    call_command("delete_old_holds", days=90)
+    assert "Deleted 1 " in capsys.readouterr().out
+    assert set(Hold.objects.all()) == {paid, recent, ordered}
+
+    item = StockItem.objects.get()
+    assert item.on_hand == sum(m.on_hand_change for m in item.movements.all())
+    assert item.reserved == sum(m.reserved_change for m in item.movements.all())
+    with pytest.raises(ValueError):
+        delete_old_holds(days=0)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_limit_holds_when_one_customer_sends_many_requests():
+    shoe = make(stock=50)
+
+    def grab():
+        try:
+            reserve(shoe, customer="bot", max_held=2)
+            return True
+        except LimitReached:
+            return False
+
+    assert in_threads(grab, 15).count(True) == 2
+    assert numbers(shoe) == (50, 2)
+
+
+def test_guest_text_cannot_pretend_to_be_a_user(django_user_model):
+    ram = django_user_model.objects.create_user("ram")
+    shoe = make()
+    reserve(shoe, 2, customer=ram)
+    assert release_held(f"auth.user:{ram.pk}") == 0
+    assert numbers(shoe) == (5, 2)
+    assert release_held(ram) == 1
+
+
+@pytest.mark.parametrize("qty", [2**31, 2**63, 10**30])
+def test_huge_quantities_do_not_crash(qty):
+    shoe = make()
+    with pytest.raises(OutOfStock):
+        reserve(shoe, qty)
+    with pytest.raises(OutOfStock):
+        reserve_cart([(shoe, 10**9), (shoe, 10**9), (shoe, 10**9)])
+    for wrong in [qty, -qty]:
+        with pytest.raises(ValueError):
+            add_stock(shoe, wrong)
+    assert numbers(shoe) == (5, 0)
+
+
+def test_old_customers_are_deleted():
+    shoe = make()
+    reserve(shoe, customer="paid").confirm()
+    for name in ["gone", "recent"]:
+        reserve(shoe, customer=name).release()
+    long_ago = timezone.now() - timedelta(days=100)
+    Holder.objects.exclude(key="text:recent").update(updated_at=long_ago)
+    Hold.objects.exclude(holder__key="text:recent").update(expires_at=long_ago)
+    delete_old_holds(days=90)
+    assert set(Holder.objects.values_list("key", flat=True)) == {
+        "text:paid",
+        "text:recent",
+    }
+
+
+def test_view_only_staff_cannot_change_stock(client, django_user_model):
+    from django.contrib.auth.models import Permission
+
+    shoe = make()
+    staff = django_user_model.objects.create_user("viewer", is_staff=True)
+    allowed = Permission.objects.filter(codename__in=["view_product", "view_stockitem"])
+    staff.user_permissions.add(*allowed)
+    client.force_login(staff)
+    item = StockItem.objects.get()
+    for url in [
+        f"/admin/testapp/product/{shoe.pk}/change/",
+        f"/admin/stockhold/stockitem/{item.pk}/change/",
+    ]:
+        assert client.get(url).status_code == 200
+        post = client.post(url, {"name": "x", "add_stock": 9, "adjust_by": 9})
+        assert post.status_code == 403
+    assert numbers(shoe) == (5, 0)

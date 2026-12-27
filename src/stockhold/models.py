@@ -31,6 +31,16 @@ class StockItem(models.Model):
         return str(self.product)
 
 
+class Holder(models.Model):
+    """The customer behind a hold. Used to limit how much one customer can hold."""
+
+    key = models.CharField(max_length=150, unique=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return self.key
+
+
 class Hold(models.Model):
     """Stock set aside for one checkout. It can cover several products."""
 
@@ -42,6 +52,9 @@ class Hold(models.Model):
 
     status = models.CharField(
         max_length=10, choices=Status.choices, default=Status.PENDING
+    )
+    holder = models.ForeignKey(
+        Holder, related_name="holds", null=True, blank=True, on_delete=models.SET_NULL
     )
     expires_at = models.DateTimeField()
     created_at = models.DateTimeField(auto_now_add=True)

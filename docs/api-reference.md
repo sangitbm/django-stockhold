@@ -6,7 +6,7 @@ Import what you need from `stockhold`:
 from stockhold import add_stock, available, reserve
 ```
 
-`adjust`, `confirm`, `release` and `extend` are in `stockhold.services`. Most projects
+`adjust`, `confirm`, `release`, `extend` and `delete_old_holds` are in `stockhold.services`. Most projects
 don't need them, because `hold.confirm()`, `hold.release()` and `hold.extend()` do the
 same.
 
@@ -14,7 +14,7 @@ same.
 
 ## Holding stock
 
-### `reserve(product, qty=1, minutes=15)`
+### `reserve(product, qty=1, minutes=15, customer=None, max_held=None)`
 
 Holds one product and returns a [`Hold`](#hold).
 
@@ -22,10 +22,14 @@ Holds one product and returns a [`Hold`](#hold).
 hold = reserve(product, qty=2, minutes=30)
 ```
 
+`customer` is a logged-in user, or a text such as a phone number. With `max_held=4`, that
+customer can't have more than 4 unpaid items on hold, counting all products.
+
+Raises `LimitReached` if the customer would go over `max_held`.
 Raises `OutOfStock` if there isn't enough stock, or if the product has no stock record.
 Raises `ValueError` if `qty` is less than 1 or `minutes` is 0 or less.
 
-### `reserve_cart(lines, minutes=15)`
+### `reserve_cart(lines, minutes=15, customer=None, max_held=None)`
 
 Holds several products and returns one `Hold`. Either every line is held, or none are.
 
@@ -69,6 +73,10 @@ Gives the customer more time, counted from the current `expires_at`.
 `confirm(hold)`, `release(hold)` and `extend(hold, minutes)` do the same as these
 methods.
 
+### `release_held(customer)`
+
+Frees everything this customer hasn't paid for, and returns how many holds it freed.
+
 ### `release_expired(items=None)`
 
 Frees every hold that has run out of time, and returns how many it freed. Pass a list of
@@ -82,7 +90,7 @@ Adds stock and returns the `StockItem`. The first call for a product starts trac
 Use a negative `qty` to remove stock.
 
 Raises `OutOfStock` if you try to remove stock that is reserved or doesn't exist. Raises
-`ValueError` if `qty` is 0. `reason` can be up to 100 characters.
+`ValueError` if `qty` is 0 or more than 1,000,000,000. `reason` can be up to 100 characters.
 
 ### `adjust(item, qty, reason="adjusted")`
 
@@ -94,6 +102,25 @@ Puts seats on sale with a stock of 1 each, and returns how many were new. Seats 
 already tracked don't change, even if they are sold, so it is safe to run again.
 
 `seats` can be a list or a queryset. All the seats must be from the same model.
+
+### `in_stock(products)`
+
+Returns a queryset with only the products that can be bought now. Pass a model or a
+queryset:
+
+```python
+in_stock(Product)
+in_stock(Product.objects.filter(category=shoes)).order_by("name")
+```
+
+### `with_stock(products)`
+
+Adds a `stock_left` number to every product, so you can filter and sort by it:
+
+```python
+for product in with_stock(Product).order_by("-stock_left"):
+    print(product.name, product.stock_left)
+```
 
 ### `available_many(products)`
 
@@ -118,6 +145,7 @@ Returns 0 for a product with no stock record.
 | Error | Meaning | What to do |
 |---|---|---|
 | `OutOfStock` | There isn't enough free stock | Tell the customer |
+| `LimitReached` | This customer already has too much on hold | Ask them to pay first |
 | `HoldClosed` | The hold already ended in a different way | Refund a late payment, or ignore a late cancel |
 
 ## Models
@@ -145,6 +173,7 @@ Stock set aside for one checkout.
 | Name | Meaning |
 |---|---|
 | `status` | `pending`, `confirmed`, `released` or `expired` |
+| `holder` | The customer, if you passed one |
 | `expires_at` | When the time runs out |
 | `created_at` | When the hold was made |
 | `lines` | The products in this hold |
@@ -174,13 +203,12 @@ for movement in item.movements.all():
     print(movement.created_at, movement.reason, movement.on_hand_change)
 ```
 
-## Management command
+## Management commands
 
-```bash
-python manage.py release_expired_holds
-```
-
-Frees every hold that has run out of time.
+| Command | What it does |
+|---|---|
+| `python manage.py release_expired_holds` | Frees every hold that has run out of time |
+| `python manage.py delete_old_holds --days 90` | Deletes unpaid holds that ended more than 90 days ago, and customers who have no holds left |
 
 ## Templates
 
@@ -190,7 +218,8 @@ Frees every hold that has run out of time.
 {{ product|available }} left
 ```
 
-For a page with many products, use `available_many()` in your view. It is faster.
+For a page with many products, use `with_stock()` in your view and show
+`{{ product.stock_left }}`. It is faster.
 
 ## Admin
 

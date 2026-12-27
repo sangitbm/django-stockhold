@@ -4,17 +4,33 @@ import logging
 from datetime import timedelta
 
 from django.contrib.contenttypes.models import ContentType
-from django.db import models, transaction
-from django.db.models import F, Sum
+from django.db import IntegrityError, connections, models, transaction
+from django.db.models import (
+    F,
+    Func,
+    OuterRef,
+    ProtectedError,
+    RestrictedError,
+    Subquery,
+    Sum,
+)
+from django.db.models.functions import Cast, Coalesce, Concat, Substr
 from django.utils import timezone
 
-from .models import Hold, HoldLine, StockItem, StockMovement
+from .models import Hold, Holder, HoldLine, StockItem, StockMovement
 
 logger = logging.getLogger("stockhold")
+
+# Bigger numbers don't fit in the database, and would crash with a database error.
+MAX_QTY = 1_000_000_000
 
 
 class OutOfStock(Exception):
     """There is not enough free stock."""
+
+
+class LimitReached(Exception):
+    """This customer already has too much on hold."""
 
 
 class HoldClosed(Exception):
@@ -39,6 +55,14 @@ def _check_qty(qty):
             f"qty must be a whole number, but got {qty!r}. "
             "If it comes from a form, use int(...)"
         )
+
+
+def _check_adjustment(qty):
+    _check_qty(qty)
+    if qty == 0:
+        raise ValueError("qty must not be 0")
+    if abs(qty) > MAX_QTY:
+        raise ValueError(f"qty must not be more than {MAX_QTY:,}")
 
 
 def _items_for(product):
@@ -73,9 +97,7 @@ def _change(item, reason, *, on_hand=0, reserved=0, hold=None):
 
 def adjust(item, qty, reason="adjusted"):
     """Change a StockItem's on-hand number. Use a negative qty to remove stock."""
-    _check_qty(qty)
-    if qty == 0:
-        raise ValueError("qty must not be 0")
+    _check_adjustment(qty)
     with transaction.atomic():
         _change(item, reason, on_hand=qty)
     item.refresh_from_db()
@@ -84,9 +106,7 @@ def adjust(item, qty, reason="adjusted"):
 
 def add_stock(product, qty, reason="stock added"):
     """Add stock for a product, and start tracking it if it is new."""
-    _check_qty(qty)
-    if qty == 0:
-        raise ValueError("qty must not be 0")
+    _check_adjustment(qty)
     _items_for(product)  # checks that the product is saved
     with transaction.atomic():
         item, _ = StockItem.objects.get_or_create(
@@ -172,18 +192,105 @@ def available(product):
     return item.available + (expired or 0)
 
 
-def reserve(product, qty=1, minutes=15):
+def with_stock(products):
+    """Add product.stock_left to a queryset, so it can be filtered and sorted."""
+    if isinstance(products, type) and issubclass(products, models.Model):
+        products = products._default_manager
+    if not isinstance(products, (models.Manager, models.QuerySet)):
+        raise TypeError(
+            f"Expected a model or a queryset, but got {products!r}. "
+            "For example: with_stock(Product)"
+        )
+    products = products.all()
+
+    expired = (
+        HoldLine.objects.filter(
+            item=OuterRef("pk"),
+            hold__status=Hold.Status.PENDING,
+            hold__expires_at__lte=timezone.now(),
+        )
+        .order_by()
+        .values("item")
+        .annotate(total=Sum("quantity"))
+        .values("total")
+    )
+    stock = (
+        StockItem.objects.filter(
+            content_type=ContentType.objects.get_for_model(products.model),
+            object_id=_pk_as_text(products),
+        )
+        .annotate(
+            left=F("on_hand") - F("reserved") + Coalesce(Subquery(expired), 0)
+        )
+        .values("left")
+    )
+    return products.annotate(
+        stock_left=Coalesce(Subquery(stock, output_field=models.IntegerField()), 0)
+    )
+
+
+def _pk_as_text(products):
+    """The product's key, written the same way as StockItem.object_id."""
+    pk = products.model._meta.pk
+    while pk.remote_field:
+        pk = pk.target_field
+    connection = connections[products.db]
+    if connection.vendor == "mysql":
+        # A plain CAST has its own collation here. That can stop MySQL from using
+        # the index, or raise "Illegal mix of collations". CONCAT avoids both.
+        text = Func(
+            OuterRef("pk"), function="CONCAT", output_field=models.CharField()
+        )
+    else:
+        text = Cast(OuterRef("pk"), models.CharField(max_length=64))
+    if (
+        isinstance(pk, models.UUIDField)
+        and not connection.features.has_native_uuid_field
+    ):
+        # Stored as 32 characters here, but object_id has the usual dashes.
+        parts = [Substr(text, *part) for part in [(1, 8), (9, 4), (13, 4), (17, 4)]]
+        dash = models.Value("-")
+        dashed = [piece for part in parts for piece in (part, dash)]
+        text = Concat(*dashed, Substr(text, 21, 12), output_field=models.CharField())
+    return text
+
+
+def in_stock(products):
+    """Only the products that can be bought now: in_stock(Product)"""
+    return with_stock(products).filter(stock_left__gt=0)
+
+
+def _customer_key(customer):
+    if isinstance(customer, models.Model) and customer.pk is not None:
+        return f"{customer._meta.label_lower}:{customer.pk}"
+    if isinstance(customer, str) and 0 < len(customer) <= 145:
+        # The prefix stops a guest from typing "auth.user:5" to act as user 5.
+        return f"text:{customer}"
+    raise TypeError(
+        f"customer must be a logged-in user, or a text such as a phone number, "
+        f"but got {customer!r}. Ask the customer to log in first"
+    )
+
+
+def reserve(product, qty=1, minutes=15, *, customer=None, max_held=None):
     """Hold one product."""
-    return reserve_cart([(product, qty)], minutes=minutes)
+    return reserve_cart(
+        [(product, qty)], minutes=minutes, customer=customer, max_held=max_held
+    )
 
 
-def reserve_cart(lines, minutes=15):
+def reserve_cart(lines, minutes=15, *, customer=None, max_held=None):
     """Hold a whole cart. All of it is held, or none.
 
     Use [(product, qty), ...], or just [seat, seat] for one of each.
+    With max_held=4, the customer can't have more than 4 unpaid items on hold.
     """
     if minutes <= 0:
         raise ValueError("minutes must be more than 0")
+    if max_held is not None:
+        _check_qty(max_held)
+        if customer is None:
+            raise ValueError("max_held needs a customer, such as customer=request.user")
 
     wanted = {}
     for line in lines:
@@ -206,31 +313,62 @@ def reserve_cart(lines, minutes=15):
                 product,
             )
             raise OutOfStock(f"Not enough stock for {product}")
-        wanted[item.pk] = (item, wanted.get(item.pk, (item, 0))[1] + qty)
+        qty += wanted.get(item.pk, (item, 0))[1]
+        if qty > MAX_QTY:
+            raise OutOfStock(f"Not enough stock for {product}")
+        wanted[item.pk] = (item, qty)
     if not wanted:
         raise ValueError("The cart is empty")
 
     # Always the same order, so two carts can't block each other forever.
     ordered = [wanted[pk] for pk in sorted(wanted)]
 
+    holder = None
+    if customer is not None:
+        holder, _ = Holder.objects.get_or_create(key=_customer_key(customer))
+
     try:
-        return _create_hold(ordered, minutes)
+        return _create_hold(ordered, minutes, holder, max_held)
     except OutOfStock:
         # Abandoned checkouts may be keeping the stock. Free them and retry.
         if release_expired(items=[item for item, _ in ordered]) == 0:
             raise
-        return _create_hold(ordered, minutes)
+        return _create_hold(ordered, minutes, holder, max_held)
 
 
-def _create_hold(ordered, minutes):
+def _create_hold(ordered, minutes, holder, max_held):
     with transaction.atomic():
+        if holder is not None:
+            # This update makes the customer's other requests wait until we are done.
+            # Without it, many requests at once could all pass the limit check.
+            Holder.objects.filter(pk=holder.pk).update(updated_at=timezone.now())
+        if max_held is not None:
+            _check_limit(holder, sum(qty for _, qty in ordered), max_held)
         hold = Hold.objects.create(
-            expires_at=timezone.now() + timedelta(minutes=minutes)
+            holder=holder, expires_at=timezone.now() + timedelta(minutes=minutes)
         )
         for item, qty in ordered:
             _change(item, "reserved", reserved=qty, hold=hold)
             HoldLine.objects.create(hold=hold, item=item, quantity=qty)
     return hold
+
+
+def _check_limit(holder, wanted, max_held):
+    held = HoldLine.objects.filter(
+        hold__holder=holder,
+        hold__status=Hold.Status.PENDING,
+        hold__expires_at__gt=timezone.now(),
+    ).aggregate(total=Sum("quantity"))["total"]
+    if (held or 0) + wanted > max_held:
+        raise LimitReached(f"You can hold up to {max_held} at a time")
+
+
+def release_held(customer):
+    """Free everything this customer hasn't paid for. Returns how many holds."""
+    holds = Hold.objects.filter(
+        holder__key=_customer_key(customer), status=Hold.Status.PENDING
+    )
+    return sum(_finish(hold, Hold.Status.RELEASED) for hold in list(holds))
 
 
 def _finish(hold, status):
@@ -290,3 +428,44 @@ def release_expired(items=None):
     if items is not None:
         holds = holds.filter(lines__item__in=items).distinct()
     return sum(_finish(hold, Hold.Status.EXPIRED) for hold in list(holds))
+
+
+def delete_old_holds(days=90):
+    """Delete unpaid holds that ended long ago, with their history.
+
+    Paid holds are kept, and so are holds that one of your own models protects.
+    Customers with no holds left are deleted too, as their key may be a phone number.
+    """
+    if days < 1:
+        raise ValueError("days must be at least 1")
+    old = Hold.objects.filter(
+        status__in=[Hold.Status.RELEASED, Hold.Status.EXPIRED],
+        expires_at__lt=timezone.now() - timedelta(days=days),
+    )
+    ids = list(old.values_list("pk", flat=True))
+    deleted = 0
+    for start in range(0, len(ids), 500):
+        batch = ids[start : start + 500]
+        if _delete_holds(batch):
+            deleted += len(batch)
+        else:
+            deleted += sum(_delete_holds([pk]) for pk in batch)
+
+    try:
+        with transaction.atomic():
+            Holder.objects.filter(
+                holds=None, updated_at__lt=timezone.now() - timedelta(days=days)
+            ).delete()
+    except IntegrityError:
+        pass  # one of them came back just now, so leave it for the next time
+    return deleted
+
+
+def _delete_holds(ids):
+    try:
+        with transaction.atomic():
+            StockMovement.objects.filter(hold__in=ids).delete()
+            Hold.objects.filter(pk__in=ids).delete()
+    except (ProtectedError, RestrictedError):
+        return False
+    return True
