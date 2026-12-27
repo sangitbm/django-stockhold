@@ -18,21 +18,29 @@ The steps match what the customer does:
 Tell stockhold how many of each product you have:
 
 ```python
-from stockhold.services import add_stock
+from stockhold import add_stock
 
 add_stock(product, 10)
 ```
 
 A product with no stock added counts as out of stock.
 
-You can also do this in the Django admin. Open **Stock items**, add one, choose your
-product model as the **content type**, enter the product's ID as the **object id**, and
-put the quantity in **Adjust by**.
+Or do it in the Django admin. Add `StockAdminMixin` to your product admin, and every
+product page gets an **Add stock** box:
+
+```python
+from stockhold.admin import StockAdminMixin
+
+
+@admin.register(Product)
+class ProductAdmin(StockAdminMixin, admin.ModelAdmin):
+    pass
+```
 
 ## 2. Show what is available
 
 ```python
-from stockhold.services import available
+from stockhold import available
 
 
 def product_page(request, pk):
@@ -63,7 +71,7 @@ Run `makemigrations` and `migrate` after adding the fields.
 ```python
 from django.contrib import messages
 from django.shortcuts import redirect
-from stockhold.services import OutOfStock, reserve_cart
+from stockhold import OutOfStock, reserve_cart
 
 
 def checkout(request):
@@ -86,7 +94,7 @@ Give customers enough time to pay. If your payment page closes after 10 minutes,
 ## 5. Confirm when the payment succeeds
 
 ```python
-from stockhold.services import HoldClosed
+from stockhold import HoldClosed
 
 
 def payment_succeeded(order):

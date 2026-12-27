@@ -66,6 +66,12 @@ class Hold(models.Model):
 
         services.release(self)
 
+    def extend(self, minutes):
+        """Give the customer more time."""
+        from . import services
+
+        services.extend(self, minutes)
+
 
 class HoldLine(models.Model):
     """One product inside a hold."""

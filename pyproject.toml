@@ -4,14 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "django-stockhold"
-version = "0.1.2"
+version = "0.2.0"
 description = "Hold stock during checkout so a shop never oversells."
 authors = [{ name = "Sangit B M"}]
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
-keywords = ["django", "ecommerce", "inventory", "stock", "checkout"]
+keywords = ["django", "ecommerce", "inventory", "stock", "checkout", "seat booking"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Framework :: Django",

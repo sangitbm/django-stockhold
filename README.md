@@ -33,6 +33,7 @@ in one database command, so only one customer can get the last item.
 - **Automatic expiry:** abandoned checkouts give their stock back. No Celery needed.
 - **Safe to repeat:** confirming the same hold twice only sells the stock once.
 - **Works with your models:** products, variants, tickets, anything.
+- **Made for seats too:** check a whole cinema or bus seat map in 2 queries.
 - **Full history:** see every stock change in the Django admin.
 
 ## Install
@@ -64,7 +65,7 @@ Use any product from your own shop. You don't need to change your product model.
 
 ```python
 from shop.models import Product  # your own model
-from stockhold.services import OutOfStock, add_stock, available, reserve, reserve_cart
+from stockhold import OutOfStock, add_stock, available, reserve, reserve_cart
 
 product = Product.objects.get(id=1)
 other_product = Product.objects.get(id=2)
@@ -86,10 +87,28 @@ except OutOfStock:
     print("Sorry, not enough stock")
 ```
 
+### Seats
+
+For cinema, bus or event seats, make one record for each seat:
+
+```python
+from stockhold import add_seats, available_many, reserve_cart
+
+add_seats(seats)                                      # put them on sale
+free = available_many(seats)                          # {seat.pk: 1 if free, 0 if taken}
+
+hold = reserve_cart([a1, a2], minutes=10)             # both seats, or none
+hold.extend(minutes=5)                                # the customer needs more time
+```
+
 ## Documentation
 
+- [Getting started](https://github.com/sangitbm/django-stockhold/blob/main/docs/getting-started.md):
+  build a small working shop, step by step
 - [Checkout guide](https://github.com/sangitbm/django-stockhold/blob/main/docs/checkout-guide.md):
   add it to a real checkout, step by step
+- [Seat booking guide](https://github.com/sangitbm/django-stockhold/blob/main/docs/seat-booking.md):
+  cinema, bus and event seats
 - [API reference](https://github.com/sangitbm/django-stockhold/blob/main/docs/api-reference.md):
   every function, error, model and command
 - [How it works](https://github.com/sangitbm/django-stockhold/blob/main/docs/how-it-works.md):

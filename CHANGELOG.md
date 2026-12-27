@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.0
+
+- Added `available_many()`, which checks a whole seat map or product list in 2 queries.
+- Added `add_seats()`, which puts seats on sale and is safe to run again.
+- Added `hold.extend()`, which gives a customer more time.
+- Added `StockAdminMixin`, which puts an "Add stock" box on your own product admin.
+- Added the `{{ product|available }}` template filter.
+- You can now write `from stockhold import reserve`. The old import still works.
+- `reserve_cart()` also accepts a plain list of seats or products, for one of each.
+- Common mistakes now give an error that says how to fix them.
+- Added a getting started guide and a seat booking guide.
+- There are no new migrations.
+
 ## 0.1.2
 
 - Clearer examples in the documentation.

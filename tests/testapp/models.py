@@ -14,3 +14,7 @@ class Ticket(models.Model):
     """A different model with a UUID key."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4)
+
+
+class LabelledProduct(Product):
+    """Used to test an admin page that chooses its own fields."""

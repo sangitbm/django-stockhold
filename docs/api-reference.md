@@ -1,6 +1,14 @@
 # API reference
 
-Import everything on this page from `stockhold.services`, unless it says otherwise.
+Import what you need from `stockhold`:
+
+```python
+from stockhold import add_stock, available, reserve
+```
+
+`adjust`, `confirm`, `release` and `extend` are in `stockhold.services`. Most projects
+don't need them, because `hold.confirm()`, `hold.release()` and `hold.extend()` do the
+same.
 
 `product` can be any saved object from any of your models.
 
@@ -25,6 +33,12 @@ Holds several products and returns one `Hold`. Either every line is held, or non
 hold = reserve_cart([(product, 2), (other_product, 1)])
 ```
 
+For one of each, leave out the quantities. This is handy for seats:
+
+```python
+hold = reserve_cart([seat_a1, seat_a2])
+```
+
 If the same product appears twice, the quantities are added together. Raises the same
 errors as `reserve()`, and `ValueError` if the cart is empty.
 
@@ -45,7 +59,15 @@ The customer cancelled. The stock can be bought again.
 - Calling it again does nothing, and neither does calling it on an expired hold.
 - Raises `HoldClosed` if the hold was already confirmed.
 
-`confirm(hold)` and `release(hold)` do the same as these methods.
+### `hold.extend(minutes)`
+
+Gives the customer more time, counted from the current `expires_at`.
+
+- Raises `HoldClosed` if the hold has ended or its time has already run out.
+- Raises `ValueError` if `minutes` is 0 or less.
+
+`confirm(hold)`, `release(hold)` and `extend(hold, minutes)` do the same as these
+methods.
 
 ### `release_expired(items=None)`
 
@@ -65,6 +87,26 @@ Raises `OutOfStock` if you try to remove stock that is reserved or doesn't exist
 ### `adjust(item, qty, reason="adjusted")`
 
 The same as `add_stock()`, but takes a `StockItem` and not a product.
+
+### `add_seats(seats)`
+
+Puts seats on sale with a stock of 1 each, and returns how many were new. Seats that are
+already tracked don't change, even if they are sold, so it is safe to run again.
+
+`seats` can be a list or a queryset. All the seats must be from the same model.
+
+### `available_many(products)`
+
+Does the same as `available()` for many products at once, using 2 database queries.
+Returns a dictionary of `{product.pk: number}`.
+
+```python
+free = available_many(Product.objects.all()[:50])
+free[product.pk]
+```
+
+`products` can be a list or a queryset. Raises `ValueError` if they come from different
+models, or if one isn't saved.
 
 ### `available(product)`
 
@@ -119,7 +161,7 @@ One row for every stock change.
 |---|---|
 | `item` | The `StockItem` that changed |
 | `hold` | The hold that caused it, if there was one |
-| `reason` | `stock added`, `reserved`, `confirmed`, `released`, `expired`, or your own text |
+| `reason` | `stock added`, `seat added`, `reserved`, `confirmed`, `released`, `expired`, or your own text |
 | `on_hand_change` | How much `on_hand` changed |
 | `reserved_change` | How much `reserved` changed |
 | `created_at` | When it happened |
@@ -140,7 +182,29 @@ python manage.py release_expired_holds
 
 Frees every hold that has run out of time.
 
+## Templates
+
+```html
+{% load stockhold %}
+
+{{ product|available }} left
+```
+
+For a page with many products, use `available_many()` in your view. It is faster.
+
 ## Admin
+
+- **Your own product page:** add `StockAdminMixin` to get an **Add stock** box and an
+  **In stock** column. Anyone who can edit the product can then change its stock.
+
+  ```python
+  from stockhold.admin import StockAdminMixin
+
+
+  @admin.register(Product)
+  class ProductAdmin(StockAdminMixin, admin.ModelAdmin):
+      pass
+  ```
 
 - **Stock items** shows the numbers and history. Use **Adjust by** to add or remove
   stock.

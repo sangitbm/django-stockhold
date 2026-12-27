@@ -1,8 +1,62 @@
 from django import forms
 from django.contrib import admin, messages
+from django.contrib.admin.utils import flatten_fieldsets
 
 from . import services
 from .models import Hold, HoldLine, StockItem, StockMovement
+
+
+class StockAdminMixin:
+    """Adds an "Add stock" box and an "In stock" column to your own product admin."""
+
+    def get_form(self, request, obj=None, change=False, **kwargs):
+        base = kwargs.get("form", self.form)
+        kwargs["form"] = type(
+            base.__name__,
+            (base,),
+            {
+                "add_stock": forms.IntegerField(
+                    required=False,
+                    label="Add stock",
+                    help_text="How many to add. Use a negative number to remove stock.",
+                )
+            },
+        )
+        return super().get_form(request, obj, change=change, **kwargs)
+
+    def get_fieldsets(self, request, obj=None):
+        fieldsets = list(super().get_fieldsets(request, obj))
+        if "add_stock" not in flatten_fieldsets(fieldsets):
+            fieldsets.append(("Stock", {"fields": ["add_stock"]}))
+        return fieldsets
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        qty = form.cleaned_data.get("add_stock")
+        if qty:
+            try:
+                services.add_stock(obj, qty, f"added by {request.user}"[:100])
+            except services.OutOfStock:
+                messages.error(
+                    request, "Stock not changed: you can't remove that many."
+                )
+
+    def get_list_display(self, request):
+        return [*super().get_list_display(request), "in_stock"]
+
+    def get_changelist_instance(self, request):
+        changelist = super().get_changelist_instance(request)
+        products = changelist.result_list
+        free = services.available_many(products)
+        for product in products:
+            product._stockhold_free = free[product.pk]
+        return changelist
+
+    @admin.display(description="In stock")
+    def in_stock(self, obj):
+        if hasattr(obj, "_stockhold_free"):
+            return obj._stockhold_free
+        return services.available(obj)
 
 
 class ReadOnlyMixin:

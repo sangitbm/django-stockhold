@@ -57,7 +57,7 @@ This means an expired hold can stay `pending` for a while if nobody needs the st
 ## What it doesn't do
 
 - Stock in several warehouses
-- Making an existing hold longer
+- Drawing a seat map, which depends on your own page design
 - Backorders, or selling below zero
 - Payments, carts and orders, which stay in your own code
 
@@ -75,8 +75,12 @@ finish, or release it.
 **`No module named 'stockhold'`.** The package isn't installed in the environment that
 runs your project. Activate it and run `pip install django-stockhold`.
 
-**`Save the product before using it with stockhold`.** The object has no ID yet. Call
-`product.save()` first.
+**`This object isn't saved yet`.** The object has no ID yet. Call `product.save()` first.
+
+**`Expected an object from your database`.** You passed an ID or a name. Get the object
+first: `product = Product.objects.get(id=5)`.
+
+**`qty must be a whole number`.** Values from a form are text. Use `int(...)` first.
 
 **The admin shows less stock than `available()`.** Some holds have run out of time but
 haven't been freed yet. Run `python manage.py release_expired_holds`.
