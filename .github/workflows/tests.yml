@@ -24,7 +24,7 @@ jobs:
           - { python: "3.12", django: "6.0" }
           - { python: "3.14", django: "6.1" }
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
@@ -46,7 +46,7 @@ jobs:
       STOCKHOLD_TEST_DB: postgres
       PGPASSWORD: tests-only
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
@@ -71,7 +71,7 @@ jobs:
       STOCKHOLD_TEST_DB: mysql
       MYSQL_PASSWORD: tests-only
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
@@ -98,7 +98,7 @@ jobs:
   security:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
